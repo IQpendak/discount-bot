@@ -335,6 +335,13 @@ async def process_offer(
     return product, baseline
 
 
+def _discount_ratio(offer: FeedOffer) -> float:
+    """Чим менше відношення ціни до бази, тим глибша знижка (0.25 = −75%)."""
+    if offer.old_price and offer.old_price > 0 and offer.price > 0:
+        return offer.price / offer.old_price
+    return 1.0
+
+
 async def process_feed(
     xml_data: bytes,
     source_name: str = "",
@@ -346,6 +353,11 @@ async def process_feed(
 ) -> list[tuple[Product, float]]:
     offers = parse_feed(xml_data, source_name)
     remaining = max_deals if max_deals is not None else settings.MAX_DEALS_PER_RUN
+
+    # Ліміт угод за прохід відрізає «хвіст» списку, тому спочатку йдуть
+    # найглибші знижки: чим менше price від бази, тим вищий пріоритет.
+    # Усі offer все одно обробляються — сортування впливає лише на пріоритет.
+    offers.sort(key=_discount_ratio)
 
     if session is not None:
         deals = []
