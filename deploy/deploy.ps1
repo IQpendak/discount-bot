@@ -1,50 +1,44 @@
-# Локальна публікація з Windows на VPS: git archive -> scp -> розпаковка -> рестарт.
-# Запуск:  .\deploy\deploy.ps1 -ServerIp 1.2.3.4 -User root
-#          .\deploy\deploy.ps1 -ServerIp 1.2.3.4 -User deploy -Port 22
+# Локальна публікація з Windows на сервер: git archive -> scp -> sudo update.sh -> рестарт.
+# Потрібен SSH-ключ (~/.ssh/discount_bot_deploy) на сервері та sudoers-правило
+# NOPASSWD на /usr/local/bin/discount-bot-update (див. DEPLOY.md).
+# Запуск:  .\deploy\deploy.ps1
+# Інший сервер: .\deploy\deploy.ps1 -ServerIp 1.2.3.4 -User deploy -Port 22
 param(
-    [Parameter(Mandatory = $true)][string]$ServerIp,
-    [Parameter(Mandatory = $true)][string]$User,
+    [string]$ServerIp = '192.168.0.103',
+    [string]$User = 'green128',
     [int]$Port = 22,
     [string]$KeyPath = "$env:USERPROFILE\.ssh\discount_bot_deploy",
-    [string]$AppDir = "/opt/discount-bot",
-    [string]$Service = "discount-bot"
+    [string]$Updater = '/usr/local/bin/discount-bot-update'
 )
 
 $ErrorActionPreference = 'Stop'
-$ssh = 'ssh'; $scp = 'scp'
-$sshArgs = @('-i', $KeyPath, '-p', $Port, '-o', 'StrictHostKeyChecking=accept-new', '-o', 'BatchMode=yes')
+$git  = 'C:\Program Files\Git\cmd\git.exe'
+$ssh  = 'C:\Windows\System32\OpenSSH\ssh.exe'
+$scp  = 'C:\Windows\System32\OpenSSH\scp.exe'
+$root = Split-Path -Parent $PSScriptRoot
+$tar  = Join-Path $env:TEMP 'discount-bot.tar'
+$common = @('-i', $KeyPath, '-o', 'BatchMode=yes')
 
-Write-Host "==> Архівую поточний HEAD" -ForegroundColor Cyan
-$tar = Join-Path $env:TEMP 'discount-bot.tar'
-git archive --format=tar -o $tar HEAD
+if (-not (Test-Path $KeyPath)) { throw "Немає ключа: $KeyPath" }
+
+Write-Host '==> Архівую поточний HEAD' -ForegroundColor Cyan
+Push-Location $root
+try {
+    $head = (& $git rev-parse --short HEAD).Trim()
+    & $git archive --format=tar -o $tar HEAD
+} finally { Pop-Location }
 if (-not (Test-Path $tar)) { throw 'git archive не створив архів' }
-Write-Host "    $( (Get-Item $tar).Length ) байт -> $User@$ServerIp"
+Write-Host "    HEAD=$head, $((Get-Item $tar).Length) байт -> $User@$ServerIp" -ForegroundColor DarkGray
 
-Write-Host "==> Копіюю архів" -ForegroundColor Cyan
-& $scp -i $KeyPath -P $Port -o 'StrictHostKeyChecking=accept-new' -o 'BatchMode=yes' $tar "$User`@$ServerIp`:discount-bot.tar"
-if ($LASTEXITCODE -ne 0) { throw 'scp не вдався — перевір IP, користувача, ключ і Port' }
+Write-Host '==> Копіюю архів' -ForegroundColor Cyan
+& $scp @common -P $Port $tar "$User@$ServerIp`:discount-bot.tar"
+if ($LASTEXITCODE -ne 0) { throw 'scp не вдався — перевір IP, користувача, ключ, Port' }
 
-Write-Host "==> Розгортаю на сервері" -ForegroundColor Cyan
-$remote = @(
-    "set -e",
-    "mkdir -p $AppDir",
-    "tar -xf /root/discount-bot.tar -C $AppDir 2>/dev/null || tar -xf `$HOME/discount-bot.tar -C $AppDir",
-    "rm -f `$HOME/discount-bot.tar /root/discount-bot.tar",
-    "test -f $AppDir/.env || cp $AppDir/.env.example $AppDir/.env",
-    "test -d $AppDir/.venv || python3 -m venv $AppDir/.venv",
-    "$AppDir/.venv/bin/pip install -q -r $AppDir/requirements.txt",
-    "chown -R discountbot:discountbot $AppDir 2>/dev/null || true",
-    "chmod 600 $AppDir/.env",
-    "cp $AppDir/deploy/discount-bot.service /etc/systemd/system/$Service.service",
-    "systemctl daemon-reload",
-    "systemctl enable $Service >/dev/null 2>&1 || true",
-    "systemctl restart $Service",
-    "sleep 3",
-    "systemctl --no-pager --lines=15 status $Service || true"
-) -join ' && '
+Write-Host '==> Розгортаю та перезапускаю' -ForegroundColor Cyan
+& $ssh @common -p $Port "$User@$ServerIp" "sudo -n $Updater /home/$User/discount-bot.tar"
+if ($LASTEXITCODE -ne 0) {
+    throw 'Віддалена команда повернула помилку (sudo -n? sudoers? шлях до оновлювача?)'
+}
 
-& $ssh @sshArgs "$User@$ServerIp" $remote
-if ($LASTEXITCODE -ne 0) { throw 'Віддалена команда повернула помилку' }
-
-Write-Host "==> Готово" -ForegroundColor Green
-Write-Host "Логи:  ssh -i $KeyPath -p $Port $User@$ServerIp 'journalctl -u $Service -n 50 --no-pager'"
+Write-Host '==> Готово' -ForegroundColor Green
+Write-Host "Логи: ssh -i $KeyPath -p $Port $User@$ServerIp 'journalctl -u discount-bot -n 80 --no-pager'"
