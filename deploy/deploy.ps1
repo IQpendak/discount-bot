@@ -1,4 +1,4 @@
-# Локальна публікація з Windows на сервер: git archive -> scp -> sudo update.sh -> рестарт.
+﻿# Локальна публікація з Windows на сервер: git archive -> scp -> sudo update.sh -> рестарт.
 # Потрібен SSH-ключ (~/.ssh/discount_bot_deploy) на сервері та sudoers-правило
 # NOPASSWD на /usr/local/bin/discount-bot-update (див. DEPLOY.md).
 # Запуск:  .\deploy\deploy.ps1
