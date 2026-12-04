@@ -12,3 +12,6 @@ class FeedOffer:
     image_url: Optional[str]
     price: float
     in_stock: bool
+    # Ціна «до знижки» з фіду (<oldprice> / <old_price>), якщо магазин її дає.
+    # Дозволяє знаходити знижки в перший же день, не чекаючи 30 днів історії.
+    old_price: Optional[float] = None

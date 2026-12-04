@@ -71,7 +71,10 @@ async def test_parse(message: Message) -> None:
 
     await message.answer("Запускаю примусовий парсинг...")
     try:
-        results = await process_feeds(settings.feed_urls)
+        results = await process_feeds(
+            settings.feed_urls,
+            timeout=settings.FEED_TIMEOUT,
+        )
     except Exception as exc:
         logger.exception("Admin test parse failed")
         await message.answer(f"Помилка парсингу: {exc}")

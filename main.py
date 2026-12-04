@@ -83,7 +83,7 @@ async def parse_feeds_job(bot: Bot) -> None:
     try:
         results = await process_feeds(
             settings.feed_urls,
-            timeout=30.0,
+            timeout=settings.FEED_TIMEOUT,
             vip_delivery=vip_delivery,
         )
         deal_count = sum(len(deals) for _, deals in results)

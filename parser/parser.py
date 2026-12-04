@@ -8,6 +8,7 @@ from lxml import etree
 from loguru import logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from config import settings
 from database.crud import (
     create_delayed_post,
     create_price_history,
@@ -51,6 +52,26 @@ def _element_text(
         if element.tag.rpartition("}")[2] == tag_name:
             return _text(element)
     return ""
+
+
+def _parse_price(text: str) -> Optional[float]:
+    text = (text or "").strip()
+    if not text:
+        return None
+    try:
+        value = float(text.replace(" ", "").replace("\xa0", "").replace(",", "."))
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
+def _offer_old_price(offer_element: etree._Element) -> Optional[float]:
+    """Магазинська «стара ціна» — теги називаються по-різному в різних фідах."""
+    for tag in ("oldprice", "old_price", "oldPrice", "priceOld", "old"):
+        value = _parse_price(_element_text(offer_element, tag))
+        if value is not None:
+            return value
+    return None
 
 
 def parse_feed(xml_data: bytes, source_name: str = "") -> list[FeedOffer]:
@@ -102,12 +123,12 @@ def parse_feed(xml_data: bytes, source_name: str = "") -> list[FeedOffer]:
         if not offer_id or not title or not url:
             continue
 
-        try:
-            price = float(price_text.replace(" ", "").replace(",", "."))
-        except ValueError:
+        price = _parse_price(price_text)
+        if price is None:
             continue
-        if price <= 0:
-            continue
+        old_price = _offer_old_price(offer_element)
+        if old_price is not None and old_price <= price:
+            old_price = None
 
         offers.append(
             FeedOffer(
@@ -119,6 +140,7 @@ def parse_feed(xml_data: bytes, source_name: str = "") -> list[FeedOffer]:
                 image_url=picture or None,
                 price=price,
                 in_stock=True,
+                old_price=old_price,
             )
         )
 
@@ -201,6 +223,7 @@ async def process_offer(
     *,
     now: Optional[datetime] = None,
     vip_delivery: Optional[VipDelivery] = None,
+    notify: bool = True,
 ) -> Optional[tuple[Product, float]]:
     now = now or datetime.now(timezone.utc)
     product = await get_product_by_external_id(session, offer.external_id)
@@ -223,38 +246,41 @@ async def process_offer(
             price=offer.price,
             recorded_at=now,
         )
-        return None
+        is_new = True
+    else:
+        is_new = False
 
     cutoff = now - timedelta(days=30)
-    history = await get_price_history(
-        session,
-        product.id,
-        since=cutoff,
-    )
-    latest_recorded_at = history[0].recorded_at if history else None
-
-    if should_add_price_history(
-        product,
-        offer.price,
-        latest_recorded_at,
-        now,
-    ):
-        await create_price_history(
+    if not is_new:
+        history = await get_price_history(
             session,
-            product_id=product.id,
-            price=offer.price,
-            recorded_at=now,
+            product.id,
+            since=cutoff,
         )
+        latest_recorded_at = history[0].recorded_at if history else None
 
-    await update_product_price(
-        session,
-        product.id,
-        current_price=offer.price,
-        in_stock=offer.in_stock,
-        title=offer.title,
-        url=offer.url,
-        image_url=offer.image_url,
-    )
+        if should_add_price_history(
+            product,
+            offer.price,
+            latest_recorded_at,
+            now,
+        ):
+            await create_price_history(
+                session,
+                product_id=product.id,
+                price=offer.price,
+                recorded_at=now,
+            )
+
+        await update_product_price(
+            session,
+            product.id,
+            current_price=offer.price,
+            in_stock=offer.in_stock,
+            title=offer.title,
+            url=offer.url,
+            image_url=offer.image_url,
+        )
 
     history = await get_price_history(
         session,
@@ -262,11 +288,19 @@ async def process_offer(
         since=cutoff,
     )
     median_price = calculate_median_30_days(history, now)
-    if median_price is None:
+    # Базою може бути і медіана нашої історії, і «стара ціна» з фіду —
+    # беремо вищу, щоб не показати вигадану знижку.
+    baseline = median_price
+    if offer.old_price is not None:
+        baseline = max(baseline, offer.old_price) if baseline else offer.old_price
+    if baseline is None:
         return None
     if offer.price <= 0 or not offer.in_stock:
         return None
-    if offer.price > median_price * 0.70:
+    if offer.price > baseline * 0.70:
+        return None
+    if not notify:
+        # Ліміт угод за прохід вичерпано: ціну збережено, але не спамимо.
         return None
 
     if product.last_notified_at is not None:
@@ -276,7 +310,7 @@ async def process_offer(
         if now - last_notified_at <= timedelta(days=7):
             return None
 
-    message_text = format_deal_message(offer, median_price)
+    message_text = format_deal_message(offer, baseline)
     await create_delayed_post(
         session,
         product_id=product.id,
@@ -298,7 +332,7 @@ async def process_offer(
         active_vips = await get_active_vips(session, now)
         await vip_delivery(active_vips, message_text, offer)
 
-    return product, median_price
+    return product, baseline
 
 
 async def process_feed(
@@ -308,20 +342,26 @@ async def process_feed(
     session: Optional[AsyncSession] = None,
     now: Optional[datetime] = None,
     vip_delivery: Optional[VipDelivery] = None,
+    max_deals: Optional[int] = None,
 ) -> list[tuple[Product, float]]:
     offers = parse_feed(xml_data, source_name)
+    remaining = max_deals if max_deals is not None else settings.MAX_DEALS_PER_RUN
 
     if session is not None:
         deals = []
         for offer in offers:
+            notify = remaining is None or remaining > 0
             deal = await process_offer(
                 session,
                 offer,
                 now=now,
                 vip_delivery=vip_delivery,
+                notify=notify,
             )
             if deal is not None:
                 deals.append(deal)
+                if remaining is not None:
+                    remaining -= 1
         return deals
 
     async with async_session() as owned_session:
@@ -331,6 +371,7 @@ async def process_feed(
             session=owned_session,
             now=now,
             vip_delivery=vip_delivery,
+            max_deals=max_deals,
         )
 
 
@@ -340,8 +381,10 @@ async def process_feeds(
     timeout: float = 30.0,
     vip_delivery: Optional[VipDelivery] = None,
     now: Optional[datetime] = None,
+    max_deals: Optional[int] = None,
 ) -> list[tuple[str, list[tuple[Product, float]]]]:
     results: list[tuple[str, list[tuple[Product, float]]]] = []
+    remaining = max_deals if max_deals is not None else settings.MAX_DEALS_PER_RUN
     async with httpx.AsyncClient(
         follow_redirects=True,
         timeout=httpx.Timeout(timeout),
@@ -350,13 +393,17 @@ async def process_feeds(
             for url in urls:
                 try:
                     xml_data = await fetch_feed(url, timeout=timeout, client=client)
+                    cap = None if remaining is None else max(0, remaining)
                     deals = await process_feed(
                         xml_data,
                         url,
                         session=session,
                         now=now,
                         vip_delivery=vip_delivery,
+                        max_deals=cap,
                     )
+                    if remaining is not None:
+                        remaining -= len(deals)
                     results.append((url, deals))
                 except (FeedParseError, asyncio.TimeoutError) as exc:
                     logger.error("Feed processing failed for {}: {}", url, exc)

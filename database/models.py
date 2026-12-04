@@ -71,7 +71,9 @@ class PriceHistory(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     product_id: Mapped[int] = mapped_column(
-        ForeignKey("products.id", ondelete="CASCADE"), nullable=False
+        ForeignKey("products.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
     )
     price: Mapped[float] = mapped_column(Float, nullable=False)
     recorded_at: Mapped[datetime] = mapped_column(
@@ -92,7 +94,7 @@ class DelayedPost(Base):
     image_url: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     affiliate_url: Mapped[str] = mapped_column(Text, nullable=False)
     publish_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), nullable=False
+        DateTime(timezone=True), nullable=False, index=True
     )
     is_published: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
 

@@ -84,6 +84,7 @@ async def create_product(
     in_stock: bool = True,
     image_url: Optional[str] = None,
     last_notified_at: Optional[datetime] = None,
+    commit: bool = True,
 ) -> Product:
     product = Product(
         external_id=external_id,
@@ -97,8 +98,12 @@ async def create_product(
         last_notified_at=last_notified_at,
     )
     session.add(product)
-    await session.commit()
-    await session.refresh(product)
+    if commit:
+        await session.commit()
+        await session.refresh(product)
+    else:
+        # Батч-режим: id доступний після flush, fsync на кожен рядок не робимо
+        await session.flush()
     return product
 
 
@@ -159,6 +164,7 @@ async def update_product_price(
     url: Optional[str] = None,
     image_url: Optional[str] = None,
     last_notified_at: Optional[datetime] = None,
+    commit: bool = True,
 ) -> Optional[Product]:
     product = await session.get(Product, product_id)
     if product is None:
@@ -175,8 +181,11 @@ async def update_product_price(
     if last_notified_at is not None:
         product.last_notified_at = last_notified_at
 
-    await session.commit()
-    await session.refresh(product)
+    if commit:
+        await session.commit()
+        await session.refresh(product)
+    else:
+        await session.flush()
     return product
 
 
@@ -196,6 +205,7 @@ async def create_price_history(
     product_id: int,
     price: float,
     recorded_at: Optional[datetime] = None,
+    commit: bool = True,
 ) -> PriceHistory:
     history = PriceHistory(
         product_id=product_id,
@@ -203,8 +213,11 @@ async def create_price_history(
         recorded_at=recorded_at if recorded_at is not None else utc_now(),
     )
     session.add(history)
-    await session.commit()
-    await session.refresh(history)
+    if commit:
+        await session.commit()
+        await session.refresh(history)
+    else:
+        await session.flush()
     return history
 
 
@@ -265,6 +278,7 @@ async def create_delayed_post(
     publish_at: datetime,
     image_url: Optional[str] = None,
     is_published: bool = False,
+    commit: bool = True,
 ) -> DelayedPost:
     post = DelayedPost(
         product_id=product_id,
@@ -275,8 +289,11 @@ async def create_delayed_post(
         is_published=is_published,
     )
     session.add(post)
-    await session.commit()
-    await session.refresh(post)
+    if commit:
+        await session.commit()
+        await session.refresh(post)
+    else:
+        await session.flush()
     return post
 
 
