@@ -1,0 +1,43 @@
+# Secrets / локальна конфігурація
+.env
+.env.*
+!.env.example
+
+# База даних та локальні дані
+*.db
+*.sqlite
+*.sqlite3
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Віртуальне середовище
+.venv/
+venv/
+env/
+
+# Логи
+logs/
+*.log
+
+# Тестові та тимчасові файли
+.pytest_cache/
+.coverage
+htmlcov/
+tmp/
+*.tmp
+
+# Середовище розробника
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

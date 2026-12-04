@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<yml_catalog date="2026-12-04 12:00">
+  <shop>
+    <name>Test Shop</name>
+    <categories>
+      <category id="1">Навушники</category>
+      <category id="2">Рюкзаки</category>
+    </categories>
+    <offers>
+      <offer id="test-1" available="true">
+        <name>Тестові навушники</name>
+        <price>700</price>
+        <url>https://example.com/headphones</url>
+        <picture>https://example.com/headphones.jpg</picture>
+        <categoryId>1</categoryId>
+      </offer>
+      <offer id="test-2" available="true">
+        <name>Тестовий рюкзак</name>
+        <price>1200</price>
+        <url>https://example.com/backpack</url>
+        <picture>https://example.com/backpack.jpg</picture>
+        <categoryId>2</categoryId>
+      </offer>
+    </offers>
+  </shop>
+</yml_catalog>
