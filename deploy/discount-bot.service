@@ -1,0 +1,28 @@
+[Unit]
+Description=Discount Deals Telegram Bot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# ЗАМІНИ на свого користувача та абсолютний шлях до проєкту
+User=discountbot
+Group=discountbot
+WorkingDirectory=/opt/discount-bot
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/opt/discount-bot/.env
+ExecStart=/opt/discount-bot/.venv/bin/python /opt/discount-bot/main.py
+Restart=always
+RestartSec=5
+StandardOutput=append:/var/log/discount-bot/out.log
+StandardError=append:/var/log/discount-bot/err.log
+
+# Жорсткі обмеження безпеки
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+ReadWritePaths=/opt/discount-bot
+
+[Install]
+WantedBy=multi-user.target

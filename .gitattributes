@@ -1,0 +1,7 @@
+# Закінчення рядків: скрипти для Linux завжди LF
+*.sh   text eol=lf
+*.py   text eol=lf
+*.service text eol=lf
+*.ps1  text eol=crlf
+.env*  text eol=lf
+*.db   binary
