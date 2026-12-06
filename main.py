@@ -1,5 +1,5 @@
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from aiogram import Bot, Dispatcher
 from aiogram.exceptions import TelegramForbiddenError, TelegramRetryAfter
@@ -102,8 +102,20 @@ async def publish_delayed_posts_job(bot: Bot) -> None:
     now = datetime.now(timezone.utc)
     async with async_session() as session:
         posts = await get_delayed_posts_due(session, now)
+        cutoff = now - timedelta(hours=settings.MAX_POST_AGE_HOURS)
+        published_count = 0
 
         for post in posts:
+            publish_at = post.publish_at
+            if publish_at.tzinfo is None:
+                publish_at = publish_at.replace(tzinfo=timezone.utc)
+            if publish_at < cutoff:
+                await mark_delayed_post_published(session, post.id)
+                logger.warning("Discarded stale delayed post {}", post.id)
+                continue
+            if published_count >= settings.MAX_CHANNEL_POSTS_PER_RUN:
+                break
+
             keyboard = InlineKeyboardMarkup(
                 inline_keyboard=[
                     [
@@ -139,6 +151,7 @@ async def publish_delayed_posts_job(bot: Bot) -> None:
                         reply_markup=keyboard,
                     )
                 await mark_delayed_post_published(session, post.id)
+                published_count += 1
                 logger.info("Published delayed post {}", post.id)
             except Exception as exc:
                 logger.exception(

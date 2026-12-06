@@ -1,7 +1,8 @@
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Optional, Sequence
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .models import DelayedPost, Payment, PriceHistory, Product, User, utc_now
@@ -388,6 +389,65 @@ async def create_payment(
     await session.commit()
     await session.refresh(payment)
     return payment
+
+
+async def activate_vip_from_payment(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    username: Optional[str],
+    amount_stars: int,
+    telegram_payment_charge_id: str,
+    now: datetime,
+    vip_days: int = 30,
+) -> tuple[Optional[datetime], bool]:
+    """Atomically records a payment and activates or extends VIP access."""
+    existing = await get_payment_by_charge_id(
+        session,
+        telegram_payment_charge_id,
+    )
+    if existing is not None:
+        return None, True
+
+    user = await session.get(User, user_id)
+    if user is None:
+        user = User(user_id=user_id, username=username)
+        session.add(user)
+        await session.flush()
+    else:
+        user.username = username
+
+    vip_until = user.vip_until
+    if vip_until is not None and vip_until.tzinfo is None:
+        vip_until = vip_until.replace(tzinfo=timezone.utc)
+    if vip_until is not None and vip_until > now:
+        vip_until = vip_until + timedelta(days=vip_days)
+    else:
+        vip_until = now + timedelta(days=vip_days)
+
+    user.vip_until = vip_until
+    session.add(
+        Payment(
+            user_id=user_id,
+            amount_stars=amount_stars,
+            telegram_payment_charge_id=telegram_payment_charge_id,
+        )
+    )
+
+    try:
+        await session.commit()
+    except IntegrityError:
+        await session.rollback()
+        existing = await get_payment_by_charge_id(
+            session,
+            telegram_payment_charge_id,
+        )
+        if existing is not None:
+            return None, True
+        raise
+
+    await session.refresh(user)
+    return vip_until, False
 
 
 async def get_payment(

@@ -1,4 +1,5 @@
 import asyncio
+import html
 from datetime import datetime, timedelta, timezone
 from statistics import median
 from typing import Awaitable, Callable, Iterable, Optional, Sequence
@@ -88,12 +89,23 @@ def parse_feed(xml_data: bytes, source_name: str = "") -> list[FeedOffer]:
         (
             element
             for element in root.iter()
-            if element.tag.rpartition("}")[2] == "name"
+            if element.tag.rpartition("}")[2] in {"shop", "catalog"}
         ),
         None,
     )
     if shop_element is not None:
-        shop_name = _text(shop_element)
+        name_element = next(
+            (
+                element
+                for element in shop_element.iter()
+                if element.tag.rpartition("}")[2] == "name"
+                and element.getparent() is not None
+                and element.getparent().tag.rpartition("}")[2] in {"shop", "catalog"}
+            ),
+            None,
+        )
+        if name_element is not None:
+            shop_name = _text(name_element)
     shop_name = shop_name or source_name
 
     categories: dict[str, str] = {}
@@ -194,8 +206,9 @@ def format_deal_message(
 ) -> str:
     discount = max(0.0, (1.0 - offer.price / median_price) * 100)
     savings = median_price - offer.price
+    safe_title = html.escape(offer.title)
     return (
-        f"<b>{offer.title}</b>\n"
+        f"<b>{safe_title}</b>\n"
         f"Стара ціна: <s>{median_price:.2f} грн</s>\n"
         f"Нова ціна: <b>{offer.price:.2f} грн</b>\n"
         f"Знижка: <b>{discount:.0f}%</b> • Економія: <b>{savings:.2f} грн</b>"
@@ -288,11 +301,9 @@ async def process_offer(
         since=cutoff,
     )
     median_price = calculate_median_30_days(history, now)
-    # Базою може бути і медіана нашої історії, і «стара ціна» з фіду —
-    # беремо вищу, щоб не показати вигадану знижку.
-    baseline = median_price
-    if offer.old_price is not None:
-        baseline = max(baseline, offer.old_price) if baseline else offer.old_price
+    # Якщо історії достатньо, вона є надійнішою базою. Стару ціну з фіда
+    # використовуємо тільки для нового товару без 30-денної медіани.
+    baseline = median_price if median_price is not None else offer.old_price
     if baseline is None:
         return None
     if offer.price <= 0 or not offer.in_stock:
