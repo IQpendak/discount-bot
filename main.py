@@ -11,7 +11,9 @@ from config import settings
 from database.database import async_session, init_database
 from database.crud import (
     get_delayed_posts_due,
+    get_vips_expiring,
     mark_delayed_post_published,
+    update_user,
 )
 from handlers import register_handlers
 from parser import FeedParseError, process_feeds
@@ -96,6 +98,59 @@ async def parse_feeds_job(bot: Bot) -> None:
         logger.error("Feed parsing failed: {}", exc)
     except Exception as exc:
         logger.exception("Unexpected feed parsing error: {}", exc)
+
+
+async def notify_expiring_vips_job(bot: Bot) -> None:
+    now = datetime.now(timezone.utc)
+    deadline = now + timedelta(hours=24)
+
+    async with async_session() as session:
+        expiring_vips = await get_vips_expiring(session, now, deadline)
+
+    for user in expiring_vips:
+        vip_until = user.vip_until
+        if vip_until is None:
+            continue
+        if vip_until.tzinfo is None:
+            vip_until = vip_until.replace(tzinfo=timezone.utc)
+        try:
+            await bot.send_message(
+                chat_id=user.user_id,
+                text=(
+                    "⏳ Ваша VIP-підписка закінчується менш ніж за 24 години "
+                    f"({vip_until.strftime('%d.%m.%Y %H:%M')} UTC). "
+                    "Продовжіть її, щоб не втратити миттєві сповіщення:"
+                ),
+                reply_markup=InlineKeyboardMarkup(
+                    inline_keyboard=[
+                        [
+                            InlineKeyboardButton(
+                                text="💎 Продовжити VIP",
+                                callback_data="buy_vip",
+                            )
+                        ]
+                    ]
+                ),
+            )
+        except Exception as exc:
+            logger.warning(
+                "Failed to notify VIP expiry for user {}: {}",
+                user.user_id,
+                exc,
+            )
+            continue
+
+        async with async_session() as session:
+            updated_user = await update_user(
+                session,
+                user.user_id,
+                vip_expiry_notified_for=vip_until,
+            )
+        if updated_user is None:
+            logger.warning(
+                "VIP expiry notice sent but user {} no longer exists",
+                user.user_id,
+            )
 
 
 async def publish_delayed_posts_job(bot: Bot) -> None:
@@ -189,6 +244,15 @@ async def main() -> None:
         minutes=1,
         args=[bot],
         id="publish_delayed_posts",
+        max_instances=1,
+        coalesce=True,
+    )
+    scheduler.add_job(
+        notify_expiring_vips_job,
+        "interval",
+        minutes=15,
+        args=[bot],
+        id="notify_expiring_vips",
         max_instances=1,
         coalesce=True,
     )

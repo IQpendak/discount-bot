@@ -63,11 +63,11 @@ async def successful_payment(message) -> None:
         if duplicate:
             await message.answer(
                 "Цей платіж уже був оброблений раніше.",
-                reply_markup=main_menu(),
+                reply_markup=main_menu(message.from_user.id),
             )
             return
 
     await message.answer(
         f"✅ VIP активовано до {vip_until.strftime('%d.%m.%Y %H:%M')} UTC",
-        reply_markup=main_menu(),
+        reply_markup=main_menu(message.from_user.id),
     )

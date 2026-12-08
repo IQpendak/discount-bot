@@ -2,7 +2,7 @@ from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 from typing import Optional
 
-from sqlalchemy import event, text
+from sqlalchemy import event, inspect, text
 from sqlalchemy.ext.asyncio import (
     AsyncEngine,
     AsyncSession,
@@ -24,6 +24,13 @@ EXTRA_INDEXES = (
     "CREATE INDEX IF NOT EXISTS ix_delayed_posts_publish_at "
     "ON delayed_posts (publish_at)",
 )
+
+# Колонки, яких немає в БД, створених ранішими версіями: create_all їх не додає.
+MISSING_COLUMNS = {
+    "users": (
+        ("vip_expiry_notified_for", "DATETIME"),
+    ),
+}
 
 
 def configure_database(database_url: str) -> None:
@@ -50,6 +57,25 @@ def configure_database(database_url: str) -> None:
     )
 
 
+def _add_missing_columns(sync_connection) -> None:
+    """М'яка міграція: додати відсутні колонки в існуючих таблицях.
+
+    create_all змінює лише нові таблиці, а продакшн-БД уже наповнена, тому
+    нові поля додаємо через ALTER TABLE ADD COLUMN.
+    """
+    inspector = inspect(sync_connection)
+    for table, columns in MISSING_COLUMNS.items():
+        if not inspector.has_table(table):
+            continue
+        existing = {column["name"] for column in inspector.get_columns(table)}
+        for name, sql_type in columns:
+            if name in existing:
+                continue
+            sync_connection.execute(
+                text(f"ALTER TABLE {table} ADD COLUMN {name} {sql_type}")
+            )
+
+
 async def init_database(database_url: str) -> None:
     configure_database(database_url)
     if engine is None:
@@ -57,6 +83,7 @@ async def init_database(database_url: str) -> None:
 
     async with engine.begin() as connection:
         await connection.run_sync(Base.metadata.create_all)
+        await connection.run_sync(_add_missing_columns)
         for statement in EXTRA_INDEXES:
             await connection.execute(text(statement))
 

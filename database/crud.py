@@ -42,12 +42,31 @@ async def get_active_vips(
     return result.scalars().all()
 
 
+async def get_vips_expiring(
+    session: AsyncSession, now: datetime, deadline: datetime
+) -> Sequence[User]:
+    result = await session.execute(
+        select(User)
+        .where(
+            User.vip_until > now,
+            User.vip_until <= deadline,
+            (
+                User.vip_expiry_notified_for.is_(None)
+                | (User.vip_expiry_notified_for != User.vip_until)
+            ),
+        )
+        .order_by(User.vip_until, User.user_id)
+    )
+    return result.scalars().all()
+
+
 async def update_user(
     session: AsyncSession,
     user_id: int,
     *,
     username: Optional[str] = None,
     vip_until: Optional[datetime] = None,
+    vip_expiry_notified_for: Optional[datetime] = None,
 ) -> Optional[User]:
     user = await session.get(User, user_id)
     if user is None:
@@ -57,6 +76,8 @@ async def update_user(
         user.username = username
     if vip_until is not None:
         user.vip_until = vip_until
+    if vip_expiry_notified_for is not None:
+        user.vip_expiry_notified_for = vip_expiry_notified_for
 
     await session.commit()
     await session.refresh(user)

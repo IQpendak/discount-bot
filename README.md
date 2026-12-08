@@ -15,10 +15,10 @@
 | --- | --- |
 | **Парсер фідів** | Асинхронне завантаження YML/XML (`httpx` + `lxml`), зберігання історії цін |
 | **Пошук аномалій** | Медіана ціни за 30 днів (мін. 3 записи), спрацювання при `price <= median * 0.70`, антиспам — не частіше 1 разу на 7 днів |
-| **VIP-розсилка** | Миттєва доставка алокацій активним VIP з урахуванням rate-limit Telegram (~25 msg/s) |
+| **VIP-розсилка** | Миттєва доставка алокацій активним VIP з урахуванням rate-limit Telegram (~25 msg/s); нагадування за 24 години до завершення підписки |
 | **Відкладений постинг** | Публікація тих самих знижок у канал через 30 хвилин (`delayed_posts`) |
 | **Оплата Stars** | `send_invoice` у валюті `XTR`, підтвердження `pre_checkout_query`, видача/продовження VIP на 30 днів |
-| **Адмін-панель** | `/stats`, `/test_parse`, `/give_vip <user_id> <days>` — лише для `ADMIN_ID` |
+| **Адмін-панель** | Кнопки статистики та списку активних VIP; `/vip_status <user_id>`, `/test_parse`, `/give_vip <user_id> <days>` — лише для `ADMIN_ID` |
 
 ## 🧱 Стек
 
@@ -26,7 +26,7 @@
 - **aiogram 3.x** — асинхронний Telegram-фреймворк
 - **SQLAlchemy 2.0 (async) + aiosqlite** — SQLite для MVP, легко мігрувати на PostgreSQL
 - **httpx + lxml** — завантаження та парсинг фідей
-- **APScheduler** — задачі за розкладом (парсинг — 30 хв, публікація — 1 хв)
+- **APScheduler** — задачі за розкладом (парсинг — 30 хв, публікація — 1 хв, перевірка завершення VIP — 15 хв)
 - **pydantic-settings** — конфігурація через `.env`
 - **loguru** — логування
 
@@ -44,9 +44,9 @@ discount_bot/
 │   ├── crud.py              # операції з БД
 │   └── database.py          # async engine / session / init
 ├── handlers/
-│   ├── user.py              # /start, «Мій статус», меню
+│   ├── user.py              # /start, статус VIP, меню
 │   ├── payment.py           # Stars: invoice, pre_checkout, successful_payment
-│   └── admin.py             # /stats, /test_parse, /give_vip
+│   └── admin.py             # /admin, /stats, /vip_status, /test_parse, /give_vip
 ├── parser/
 │   ├── parser.py            # завантаження фіду, медіана, пошук аномалій, пост
 │   └── models.py            # FeedOffer
@@ -101,7 +101,7 @@ FEED_URLS=http://127.0.0.1:8080/test_feed.xml
 
 ## 🗄️ Схема БД
 
-- `users` — `user_id`, `username`, `vip_until`, `created_at`
+- `users` — `user_id`, `username`, `vip_until`, `vip_expiry_notified_for`, `created_at`
 - `products` — `external_id` (унікальний), `shop_name`, `title`, `category`, `url`, `image_url`, `current_price`, `in_stock`, `last_notified_at`
 - `price_history` — `product_id`, `price`, `recorded_at`
 - `delayed_posts` — `product_id`, `message_text`, `image_url`, `affiliate_url`, `publish_at`, `is_published`

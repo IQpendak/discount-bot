@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Optional
 
 from aiogram import F, Router
 from aiogram.filters import CommandStart
@@ -17,14 +18,22 @@ from config import settings
 router = Router(name="user")
 
 
-def main_menu() -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [InlineKeyboardButton(text="💎 Купити VIP (150 ⭐ / 30 днів)", callback_data="buy_vip")],
-            [InlineKeyboardButton(text="👤 Мій статус", callback_data="my_status")],
-            [InlineKeyboardButton(text="📢 Наш канал зі знижками", callback_data="channel")],
-        ]
-    )
+def main_menu(user_id: Optional[int] = None) -> InlineKeyboardMarkup:
+    buttons = [
+        [
+            InlineKeyboardButton(
+                text="💎 Купити VIP (150 ⭐ / 30 днів)",
+                callback_data="buy_vip",
+            )
+        ],
+        [InlineKeyboardButton(text="👤 Перевірити мій VIP", callback_data="my_status")],
+        [InlineKeyboardButton(text="📢 Наш канал зі знижками", callback_data="channel")],
+    ]
+    if user_id == settings.ADMIN_ID:
+        buttons.append(
+            [InlineKeyboardButton(text="🛠 Адмін-панель", callback_data="admin:home")]
+        )
+    return InlineKeyboardMarkup(inline_keyboard=buttons)
 
 
 def _welcome_text() -> str:
@@ -53,7 +62,10 @@ async def start(message: Message) -> None:
                 username=message.from_user.username,
             )
 
-    await message.answer(_welcome_text(), reply_markup=main_menu())
+    await message.answer(
+        _welcome_text(),
+        reply_markup=main_menu(message.from_user.id),
+    )
 
 
 @router.callback_query(F.data == "my_status")
@@ -74,7 +86,7 @@ async def status_callback(callback: CallbackQuery) -> None:
     await callback.answer()
     await callback.message.edit_text(
         text,
-        reply_markup=main_menu(),
+        reply_markup=main_menu(callback.from_user.id),
     )
 
 
